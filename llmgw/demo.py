@@ -3,14 +3,14 @@ from __future__ import annotations
 import asyncio
 import math
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 
 from llmgw.aimd import AimdConfig, AimdController
 from llmgw.budget import Conversation, candidates, settle
 from llmgw.clock import FakeClock
 from llmgw.gateway import FIRST_TOKEN_DEADLINE, OK, TIMEOUT, Decision, Gateway
-from llmgw.provider import DEFAULT_MODELS, JITTER_RANGE, MockProvider
+from llmgw.provider import DEFAULT_MODELS, JITTER_RANGE, PRICE_PER_1K, MockProvider
 
 MODELS = ["large", "medium", "small"]
 STRATEGIES = ("no_control", "ttft", "total")
@@ -64,6 +64,14 @@ class Result:
     conversation_models: list[str]
     conversation_spent: float
     handed_off: bool
+
+
+@dataclass(frozen=True)
+class ScenarioCheck:
+    name: str
+    expected: str
+    observed: str
+    passed: bool
 
 
 @dataclass(frozen=True)
@@ -340,12 +348,72 @@ def format_report(result: Result) -> str:
     return "\n".join(lines)
 
 
-def main() -> None:
+def scenario_checks(results: Mapping[str, Result], budget: float) -> tuple[ScenarioCheck, ...]:
+    uncontrolled, ttft, total = (results[s] for s in STRATEGIES)
+    normal_limit = ttft.phases["base"].large_limit
+    ttft_long_limit = ttft.phases["1"].large_limit
+    total_long_limit = total.phases["1"].large_limit
+    ttft_degraded, uncontrolled_degraded = ttft.phases["2"], uncontrolled.phases["2"]
+    ttft_surge, uncontrolled_surge = ttft.phases["3"], uncontrolled.phases["3"]
+    models = ttft.conversation_models
+    model_path = f"{models[0]} -> {models[-1]}" if models else "no successful turns"
+    return (
+        ScenarioCheck(
+            "1. Long answers (10–20s)",
+            "TTFT keeps >=95% of its baseline large limit; total chooses a lower limit.",
+            f"Mean large limit: TTFT baseline {normal_limit:,.0f}, during long answers "
+            f"TTFT {ttft_long_limit:,.0f} vs total {total_long_limit:,.0f} tokens.",
+            ttft_long_limit >= 0.95 * normal_limit and total_long_limit < ttft_long_limit,
+        ),
+        ScenarioCheck(
+            "2. Capacity loss (25–35s)",
+            "With large at 25% capacity, TTFT control lowers B VIP p95 vs no control.",
+            f"B VIP p95: {ttft_degraded.b_vip_p95:.3f}s (TTFT) "
+            f"vs {uncontrolled_degraded.b_vip_p95:.3f}s (no control).",
+            ttft_degraded.b_vip_p95 < uncontrolled_degraded.b_vip_p95,
+        ),
+        ScenarioCheck(
+            "3. Tenant surge (40–50s)",
+            "When A's traffic triples, TTFT control reduces both A's share of large "
+            "and B VIP p95 vs no control.",
+            f"A's reservations / real large capacity: {ttft_surge.a_large_share:.2f}x "
+            f"vs {uncontrolled_surge.a_large_share:.2f}x; B VIP p95: {ttft_surge.b_vip_p95:.3f}s "
+            f"vs {uncontrolled_surge.b_vip_p95:.3f}s (TTFT vs no control).",
+            ttft_surge.a_large_share < uncontrolled_surge.a_large_share
+            and ttft_surge.b_vip_p95 < uncontrolled_surge.b_vip_p95,
+        ),
+        ScenarioCheck(
+            "4. Conversation budget",
+            f"TTFT starts on large, ends on a cheaper model, and hands off by ${budget:.2f}; "
+            "no control overspends without handing off.",
+            f"TTFT: {model_path}, ${ttft.conversation_spent:.3f}, handoff={ttft.handed_off}; "
+            f"no control: ${uncontrolled.conversation_spent:.3f}, handoff={uncontrolled.handed_off}.",
+            bool(models)
+            and models[0] == "large"
+            and PRICE_PER_1K[models[-1]] < PRICE_PER_1K["large"]
+            and ttft.handed_off
+            and ttft.conversation_spent <= budget
+            and not uncontrolled.handed_off
+            and uncontrolled.conversation_spent > budget,
+        ),
+    )
+
+
+def main() -> int:
     cfg = DemoConfig()
-    for strategy in STRATEGIES:
-        print(format_report(run(strategy, cfg)))
+    results = {strategy: run(strategy, cfg) for strategy in STRATEGIES}
+    for result in results.values():
+        print(format_report(result))
         print()
+
+    checks = scenario_checks(results, cfg.conv_budget)
+    print("== Scenario checks ==")
+    for check in checks:
+        print(f"[{'PASS' if check.passed else 'FAIL'}] {check.name}")
+        print(f"  Expected: {check.expected}")
+        print(f"  Observed: {check.observed}")
+    return 0 if all(check.passed for check in checks) else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

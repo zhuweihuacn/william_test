@@ -13,3 +13,5 @@
   the conversation's model by turn. `DemoConfig(duration, rate_scale, seed, …)`: tests scale rates and capacities.
 Tests: B VIP lower in 2 and 3; "ttft" keeps the limit in 1, "total" below "ttft" there; A holds less of large;
 conversation large first, then cheaper, then hand off, within budget; no_control overspends.
+The CLI also reports expected relationships, observed metrics, and PASS/FAIL for the three
+incidents and the conversation scenario. Exit with status 1 if any scenario check fails.

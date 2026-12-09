@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
-from llmgw.demo import DemoConfig, Result, run
+from llmgw import demo
+from llmgw.demo import DemoConfig, Result, run, scenario_checks
 from llmgw.provider import PRICE_PER_1K
 
 CFG = DemoConfig(rate_scale=0.5, seed=7)
@@ -47,3 +50,31 @@ def test_no_control_overspends_the_conversation_budget(results) -> None:
     result = results["no_control"]
     assert not result.handed_off
     assert result.conversation_spent > BUDGET
+
+
+def test_scenario_checks_pass_for_the_scaled_demo(results) -> None:
+    checks = scenario_checks(results, CFG.conv_budget)
+    assert len(checks) == 4
+    assert all(check.passed for check in checks)
+
+
+def test_demo_reports_failures_and_exits_nonzero(results, monkeypatch, capsys) -> None:
+    ttft = results["ttft"]
+    # Make the controlled system match the baseline during the capacity loss
+    # and remove the conversation's successful turns.
+    baseline = results["no_control"].phases["2"].b_vip_p95
+    degraded = replace(ttft.phases["2"], b_vip_p95=baseline)
+    broken = {
+        **results,
+        "ttft": replace(ttft, phases={**ttft.phases, "2": degraded}, conversation_models=[]),
+    }
+    monkeypatch.setattr(demo, "run", lambda strategy, cfg: broken[strategy])
+
+    assert demo.main() == 1
+    output = capsys.readouterr().out
+    assert "[PASS] 1. Long answers" in output
+    assert "[FAIL] 2. Capacity loss" in output
+    assert "[PASS] 3. Tenant surge" in output
+    assert "[FAIL] 4. Conversation budget" in output
+    assert "Expected:" in output
+    assert "Observed:" in output
