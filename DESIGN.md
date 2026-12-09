@@ -17,10 +17,33 @@ and measurements use the same timeline.
   elapsed time without depending on the wall clock, but tests must actually
   wait and can be affected by event-loop scheduling.
 - `FakeClock` advances only when driven by `await advance(dt)` and wakes
-  sleepers in deadline order. It makes timing scenarios fast and repeatable,
-  but only code using the injected clock follows virtual time. It still uses
-  the real asyncio event loop and gives woken tasks a fixed number of loop
-  turns to settle; it does not simulate network or scheduler delays.
+  sleepers in deadline order.
+
+### Clock flow
+
+```mermaid
+flowchart TB
+    Clock["Shared Clock interface: now() and sleep(dt)"]
+    Clock --> Real["RealClock: read monotonic time<br/>and let asyncio handle real waits"]
+    Clock --> Fake["FakeClock: read virtual time<br/>and queue positive sleeps by deadline"]
+    Driver["Simulation or test calls advance(dt)"] --> Wake["Advance to each due deadline, wake its sleeper,<br/>and yield so tasks can run"]
+    Fake --> Wake --> Target["Set virtual time to the target"]
+```
+
+### Top 5 trade-offs
+
+1. **One injected clock.** Components agree on elapsed time and tests can
+   substitute virtual time, but any direct clock or sleep call bypasses it.
+2. **Monotonic real time.** Wall-clock adjustments do not change elapsed
+   durations, but monotonic timestamps are not calendar times.
+3. **Driver-controlled virtual time.** Tests skip real waits, but timers
+   make no progress unless a driver advances the clock.
+4. **Deadline-ordered wakeups.** The timer heap makes due timers predictable,
+   with heap work on insert and pop; cancelled sleepers stay in the heap
+   until their deadlines are processed.
+5. **Real event loop, fixed settling rounds.** Tests exercise real asyncio
+   task interactions, but longer wakeup chains may need more loop turns.
+   The clock does not model network or OS scheduling delay.
 
 ## 2. Upstream: `Provider`
 
@@ -44,13 +67,35 @@ A request larger than capacity can run alone when the model is idle.
 `set_capacity(tokens)` is a simulation hook, not part of `Provider`; it can
 change admission immediately without interrupting running requests.
 
-**Trade-offs.** The callback lets the gateway enforce a first-token deadline
-without modeling a full stream. It cannot deliver text or actual usage, so a
-real streaming adapter would need a richer contract. Token-weighted admission
-models larger reservations more directly than request counts; strict FIFO can
-leave capacity idle when the head request does not fit. The queue threshold is
-an admission check, not a hard cap on waiting tokens: the last admitted waiter
-can take the total above it.
+### Provider flow
+
+```mermaid
+flowchart TB
+    Call["1. Receive call with a token reservation"] --> Admit{"2. Queue empty<br/>and request fits?"}
+    Admit -->|"Yes"| Run["4. Reserve capacity, wait for base TTFT with jitter,<br/>signal first token, then simulate generation"]
+    Admit -->|"No"| QueueCheck{"3. Already queued tokens<br/>at or above capacity?"}
+    QueueCheck -->|"Yes"| Full["Raise CapacityError (429)"]
+    QueueCheck -->|"No"| Queue["Join the FIFO wait queue"]
+    Queue -->|"At the head and fits when drained"| Run
+    Run --> Release["5. Release capacity on completion or cancellation"]
+    Release -.->|"Recheck the queue head"| Queue
+```
+
+### Top 5 trade-offs
+
+1. **Token-weighted admission.** Larger reservations consume more capacity
+   than smaller ones, but holding the full reservation through completion
+   can overstate usage for short answers.
+2. **Strict FIFO.** Later calls cannot overtake the head, but an oversized
+   head can leave capacity idle that smaller calls could use.
+3. **Queue threshold based on model capacity.** This limits backlog without
+   a second setting, but the last waiter can push the total over the threshold.
+4. **Oversized calls may run alone.** A request larger than nominal capacity
+   can still make progress on an idle model, but capacity is not a hard cap
+   on the tokens held by a single request.
+5. **First-token callback instead of a stream.** The gateway can time the
+   first token with a small interface, but the provider does not deliver
+   chunks or report measured usage.
 
 ## 3. Routing: `Gateway` and `Decision`
 
@@ -107,12 +152,22 @@ In the demo, `AimdController` receives `gw.pools` and runs as a separate task.
 The gateway does not invoke AIMD for each request. Updating a limit affects
 future admission decisions; it does not move requests already queued upstream.
 
-**Trade-offs.** First-fit routing preserves caller preference and avoids a
-second queue at the gateway, but may fall back or reject even when waiting
-would eventually succeed. Fixed priority and brand shares protect headroom but
-can leave it unused. The deadline protects time to first token, not completion
-time; `chat()` still waits for the provider to finish. Both gateway and
-provider count in-flight token reservations, not tokens per second.
+### Top 5 trade-offs
+
+1. **First fit, no gateway queue.** Routing respects caller preference and
+   avoids a second waiting layer, but falls back or rejects rather than waiting
+   for a preferred model to open up.
+2. **Fixed VIP and brand shares.** The limits protect headroom and constrain
+   noisy tenants, but can leave room unused when VIP traffic is light or only
+   one brand has demand.
+3. **Local token reservations.** The gateway can enforce admission without
+   knowing upstream capacity, but a locally admitted call can still queue
+   or get a 429 upstream. Reservations are not a tokens-per-second limit.
+4. **First-token deadline only.** Slow admission and startup are bounded per
+   attempt, but generation after the first token may still run long.
+5. **One fallback on a pre-output 429.** This bounds retry work and avoids
+   replay after output, but does not recover from a timeout, a second 429,
+   or a later candidate with no local room.
 
 ## 4. Feedback: `Pool`, `Sample`, and `AimdController`
 
@@ -141,13 +196,46 @@ per-model baseline must use the same metric. With the default settings:
   configured minimum step and maximum limit. Local `full` and `brand_share`
   skips signal demand, not upstream errors. Hold when neither rule applies.
 
-**Trade-offs.** TTFT separates queueing from long-answer generation in this
-simulator. It can miss slow generation after the first token, and the current
-gateway publishes successful TTFT samples only after the call completes.
-`total` captures completion time but can cut limits simply because answers
-get longer. The error-rate signal catches failures the successful-only p95
-cannot see. A shared mutable pool makes this feedback loop simple in one
-process; it is not a distributed limiter.
+### AIMD feedback flow
+
+```mermaid
+flowchart TB
+    Tick["1. Tick each model's pool<br/>every 0.5 s by default"]
+    Filter["2. Keep recent completed samples<br/>that started at or after the last cut"]
+    Enough{"3. At least 10 samples?"}
+    Evaluate["4. Evaluate p95 against baseline,<br/>upstream errors, and local rejections"]
+    Cut["Cut by multiplying the limit by 0.7<br/>subject to the floor"]
+    Grow["Grow additively<br/>subject to the maximum"]
+    Hold["Hold the current limit"]
+    Next["5. Reset the rejection counter<br/>Routing uses the resulting limit on the next request"]
+
+    Tick --> Filter --> Enough
+    Enough -->|"Yes"| Evaluate
+    Enough -->|"No"| Hold
+    Evaluate -->|"Overloaded and cooldown elapsed"| Cut
+    Evaluate -->|"Healthy with local rejections"| Grow
+    Evaluate -->|"Otherwise, including cut cooldown"| Hold
+    Cut --> Next
+    Grow --> Next
+    Hold --> Next
+```
+
+### Top 5 trade-offs
+
+1. **TTFT as the default signal.** It does not confuse long answers with
+   startup delay, but misses slow generation after the first token. The
+   successful TTFT sample is published only when generation finishes.
+2. **Total latency as an alternative.** It sees the whole attempt, but can
+   cut the limit just because the mix shifts toward longer answers.
+3. **A short recent window and minimum sample count.** This avoids reacting to
+   stale or sparse evidence, but quiet pools and slow completions take longer
+   to provide enough samples for a decision.
+4. **Fast cuts and demand-gated growth.** Error rate catches failures missing
+   from successful-only p95, and requiring rejected demand avoids blind
+   growth. The downside is a slower return to capacity after recovery.
+5. **One shared mutable pool per model.** The controller and router need no
+   coordination layer in one process, but independent gateway replicas would
+   not share limits, samples, or tenant usage.
 
 ## 5. Caller policy: `Conversation` and `Settled`
 
@@ -189,11 +277,22 @@ Budget filtering happens before routing; settlement happens after routing.
 An empty shortlist is a budget-policy handoff. A nonempty shortlist can still
 produce `NO_CAPACITY` if none of its models has room at the gateway.
 
-**Trade-offs.** Keeping capability and affordability with the caller lets the
-same gateway serve different policies. Worst-case pricing can rule out a
-model whose actual answer would be affordable. The code settles spend after
-the fact and does not reserve funds across concurrent turns, so the same
-budget should not be treated as a concurrency-safe spending cap.
+### Top 5 trade-offs
+
+1. **Caller-side policy.** Callers can define capability and affordability
+   independently of routing, but they must remember to filter and settle
+   each turn; the gateway does not enforce the budget.
+2. **Worst-case pricing.** The reservation bounds the modeled cost of a
+   serial turn, but may exclude a model whose actual output would cost less.
+3. **Equal allowance over expected turns.** The formula paces spending with
+   little state, but it does not account for later turns that may need a
+   different share of the budget.
+4. **Cheapest affordable fallback.** A turn can still run when no capable
+   model fits its allowance, but it can spend more than planned or offer only
+   a cheaper model even when a preferred model fits the remaining budget.
+5. **Settle after the call.** The caller tracks reported rather than reserved
+   cost, but overlapping turns can accept against the same balance because
+   funds are not reserved across concurrent calls.
 
 ## 6. Simulation: `DemoConfig` and `Result`
 
@@ -226,12 +325,31 @@ seconds of each phase. [`tests/test_demo.py`](tests/test_demo.py) also checks
 the expected relationships on a fixed, scaled run and verifies that the demo
 reports failures with a nonzero exit status.
 
-**Trade-offs.** The same config and seed give all strategies the same planned
-background arrivals, input lengths, and output lengths. This makes `ttft` and
-`total` directly comparable, though different routing can assign a different
-sequence of provider jitter draws to individual requests. `no_control` uses
-effectively unlimited gateway limits and disables both AIMD and conversation
-budgeting, so it is a combined baseline, not a test of the AIMD signal alone.
-The serial conversation has the same pre-generated turn lengths, but actual
-timing and turn count can differ. Demo p95 counts a timeout at the first-token
-deadline; the controller's p95 uses only successful attempts.
+### Demo flow
+
+```mermaid
+flowchart TB
+    Config["1. Use one config and seed for all strategies"]
+    Plan["2. Generate background arrivals<br/>and planned conversation turn sizes"]
+    Run["3. Run each strategy on a fresh FakeClock<br/>Inject long answers, capacity loss, and the tenant surge<br/>Run the conversation in parallel"]
+    Measure["4. Aggregate spend and phase metrics<br/>For phase metrics, skip the first 3 s"]
+    Check["5. Compare expected and observed results<br/>Print PASS or FAIL for each scenario"]
+    Config --> Plan --> Run --> Measure --> Check
+```
+
+### Top 5 trade-offs
+
+1. **Shared seeded inputs.** Planned arrivals and token counts match across
+   strategies, but different routes can assign different provider jitter
+   draws to a request. Conversation timing and turn count can also diverge.
+2. **Fixed, synthetic scenarios.** Incidents demonstrate specific behaviors
+   repeatably, but they do not establish production latency, throughput,
+   or model quality.
+3. **Combined no-control baseline.** It shows the full effect of enabling
+   control, but differences against it cannot be attributed to AIMD alone:
+   it also makes local limits effectively unlimited and bypasses budgeting.
+4. **Three-second reaction window.** The reported phase comparison gives the
+   controller time to respond, but omits the initial spike and early recovery.
+5. **Timeout-aware demo p95.** Counting timeouts at the deadline keeps them
+   visible in the report, but other failed requests are excluded from p95
+   and need the error-rate column. The controller's p95 is successful-only.
