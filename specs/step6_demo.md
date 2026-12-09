@@ -7,7 +7,7 @@
 - Conversation: one brand-B conversation ($0.40, expected 3 turns), a turn every 1 s; `budget.candidates`
   picks its candidates ([] → hand off, stop); `settle` after each turn.
 - Strategies: `no_control` (huge limits, no AIMD, no budget: conversation always offered all three);
-  `total` / `ttft`: AIMD with that signal; base = ttft_base, or ttft_base + 400 × per_token for "total".
+  `total` / `ttft`: AIMD with that signal, start limit = model capacity; base = ttft_base (+ 400 × per_token for "total").
 - Phases by request start: base 0–10, 1) 10–20, 2) 25–35, 3) 40–50. Per phase: B VIP / normal TTFT p95,
   % on large, large's limit, A's peak tokens on large ÷ real capacity, error rate. Also spend per brand,
   the conversation's model by turn. `DemoConfig(duration, rate_scale, seed, …)`: tests scale rates and capacities.
