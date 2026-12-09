@@ -34,3 +34,7 @@ Two parts, sharing only {candidates, priority} (plus brand and tokens):
 ## Built so far
 - Step 1 setup: `pyproject.toml`, empty `llmgw` package, `tests/test_smoke.py`
   (async tests run via `tests/conftest.py`, no pytest plugins)
+- Step 2 provider: `MockProvider(model, clock, jitter=)` with a FIFO wait queue; `call()` returns None
+  or raises `CapacityError` (status 429). `cost(model, tokens)` uses PRICE_PER_1K; `llmgw.clock.FakeClock`.
+- Step 3 gateway: `Gateway(providers, clock, limits).chat(...)` → `Decision` (status OK / NO_CAPACITY / TIMEOUT / 429,
+  model, ttft, latency, tokens_used, cost, skipped); `pools[model]` has limit, in_flight, rejected, samples.

@@ -33,6 +33,10 @@ DEFAULT_MODELS: dict[str, ModelSpec] = {
 JITTER_RANGE = (0.8, 1.2)
 
 
+def cost(model: str, tokens: int) -> float:
+    return tokens / 1000 * PRICE_PER_1K[model]
+
+
 class CapacityError(Exception):
     status = 429
 

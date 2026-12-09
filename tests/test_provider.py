@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import pytest
 
 from llmgw.clock import FakeClock
-from llmgw.provider import CapacityError, MockProvider, ModelSpec
+from llmgw.provider import CapacityError, MockProvider, ModelSpec, cost
 
 TINY = ModelSpec(name="tiny", ttft_base=0.01, per_token=0.001, capacity=100, price_per_1k=0.0)
 BASE = TINY.ttft_base
@@ -176,3 +176,9 @@ async def test_no_leaks_on_cancel() -> None:
     fresh, _ = start(provider, clock, 100, 10)
     await clock.advance(1.0)
     assert fresh.ttft == pytest.approx(BASE)
+
+
+def test_cost_uses_price_per_1k() -> None:
+    assert cost("large", 1_500) == pytest.approx(0.030)
+    assert cost("medium", 1_000) == pytest.approx(0.006)
+    assert cost("small", 0) == 0.0
