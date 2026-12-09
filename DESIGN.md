@@ -303,6 +303,7 @@ spend by brand, and the budgeted conversation's routing and handoff outcome.
 Run `python3 -m llmgw.demo` to compare `no_control`, `ttft`, and `total`.
 The demo prints the expected relationship, observed values, and `PASS` or
 `FAIL` for each scenario. It exits with status 1 if any check fails.
+See [Demo Result](Demo_Result.md) for charts and interpretation of the default run.
 
 1. **Long answers (10–20 s).** Ten percent of background answers grow to
    1,500–2,000 tokens without reducing provider capacity. Expect the `ttft`
