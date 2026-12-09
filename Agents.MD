@@ -1,0 +1,31 @@
+# LLM gateway: load- and tenant-aware model routing
+
+Caller passes {candidates (best first), priority, brand, est_tokens}.
+Gateway picks the first candidate with room, learns each model's limit
+with AIMD (Additive Increase, Multiplicative Decrease) on TTFT (time to
+first token) + capacity errors, and meters spend per brand.
+
+## Models (mock; capacity hidden from the gateway)
+| model  | TTFT base | per output token | capacity (tokens) | $ / 1K tokens |
+|--------|-----------|------------------|-------------------|---------------|
+| large  | 0.30 s    | 2 ms             | 30,000            | 0.020         |
+| medium | 0.15 s    | 1 ms             | 30,000            | 0.006         |
+| small  | 0.08 s    | 0.5 ms           | 60,000            | 0.001         |
+
+## Fixed params
+- est_tokens = input + max_tokens; output length random (50–1,500)
+- VIP reserve 20% (normal calls use up to 80% of a limit)
+- Brand share 40% of a model's limit
+- Spend: per-brand cap; ≥ 80% of cap → only cheapest candidate; ≥ cap → BUDGET_EXCEEDED
+- AIMD: tick 0.5 s, window 3 s, ≥ 10 samples, cooldown 1 s, signal = "ttft" | "total"
+  overload: p95 > 1.4× base or errors > 5% → limit × 0.7
+  healthy: p95 < 1.25× base and errors < 1% and rejected > 0 → +2% (+0.25% near ceiling)
+- Gateway: deadline 2 s to first token; retry only a 429 before any output, once
+
+## Conventions
+- Python 3.11, asyncio, pytest. No other dependencies.
+- Inject the clock; tests use a fake clock, no sleep.
+- Model numbers live in one place in code (DEFAULT_MODELS, PRICE_PER_1K).
+- Each step: read specs/stepN_*.md → tests → code. Don't change earlier steps' names.
+
+## Built so far
