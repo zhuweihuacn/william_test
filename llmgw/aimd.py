@@ -90,8 +90,8 @@ class AimdController:
         )
         if healthy:
             ceiling = self._ceiling.get(model)
-            near = ceiling is not None and pool.limit >= cfg.near_ceiling * ceiling
-            step = max(pool.limit * (cfg.near_step if near else cfg.step), cfg.min_step)
+            fast = ceiling is not None and pool.limit < cfg.near_ceiling * ceiling
+            step = max(pool.limit * (cfg.step if fast else cfg.near_step), cfg.min_step)
             pool.limit = min(cfg.max_limit, pool.limit + step)
 
     def _signal(self, sample: Sample) -> float | None:

@@ -89,12 +89,12 @@ def test_healthy_without_demand_holds() -> None:
     assert pool.limit == 1_000
 
 
-def test_healthy_with_demand_grows_2_percent_and_resets_rejected() -> None:
+def test_healthy_with_demand_and_no_ceiling_grows_quarter_percent_and_resets_rejected() -> None:
     ctl, pool, clock = make()
     add(pool, clock, 10, FAST)
     pool.rejected = 3
     ctl.tick()
-    assert pool.limit == pytest.approx(1_020)
+    assert pool.limit == pytest.approx(1_002.5)
     assert pool.rejected == 0
 
 
@@ -139,7 +139,7 @@ async def test_old_samples_ignored_and_dropped() -> None:
     add(pool, clock, 10, FAST)
     pool.rejected = 1
     ctl.tick()
-    assert pool.limit == pytest.approx(1_020)
+    assert pool.limit == pytest.approx(1_002.5)
     assert len(pool.samples) == 10
 
     ctl, pool, clock = make()
@@ -159,7 +159,7 @@ def test_quarter_percent_errors_still_grows() -> None:
     add(pool, clock, 1, FAST, ok=False)
     pool.rejected = 1
     ctl.tick()
-    assert pool.limit == pytest.approx(1_020)
+    assert pool.limit == pytest.approx(1_002.5)
 
 
 async def test_many_cuts_never_drop_below_default_min_limit() -> None:
@@ -179,7 +179,7 @@ def test_long_answers_cut_only_with_total_signal() -> None:
     add(pool, clock, 10, FAST, total=2.0)
     pool.rejected = 1
     ctl.tick()
-    assert pool.limit == pytest.approx(1_020)
+    assert pool.limit == pytest.approx(1_002.5)
 
     ctl, pool, clock = make(signal="total")
     add(pool, clock, 10, FAST, total=2.0)

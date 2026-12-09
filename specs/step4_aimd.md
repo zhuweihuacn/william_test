@@ -6,8 +6,8 @@
 - < 10 samples → no change.
 - Overload (p95 > 1.4× base or errors > 5%) → limit × 0.7, at most once per cooldown;
   remember ceiling = limit before the cut.
-- Healthy (p95 < 1.25× base, errors < 1%, rejected > 0) → +2% below 0.9 × ceiling (no ceiling yet: +2%),
-  else +0.25%; step ≥ `min_step`; keep within [`min_limit`, `max_limit`].
+- Healthy (p95 < 1.25× base, errors < 1%, rejected > 0) → +2% only if a ceiling exists and limit < 0.9 × ceiling,
+  else +0.25% (no ceiling yet, or near it); step ≥ `min_step`; keep within [`min_limit`, `max_limit`].
 - No ok samples → no p95; judge on errors only.
 - Otherwise hold. Reset `rejected` to 0 every tick.
 Tests (FakeClock, samples added by hand): too few / cut / cooldown / hold / no demand / +2% /

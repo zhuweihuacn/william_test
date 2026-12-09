@@ -22,7 +22,8 @@ Two parts, sharing only {candidates, priority} (plus brand and tokens):
   cheapest that fits the remaining budget; none → hand off
 - AIMD: tick 0.5 s, window 3 s, ≥ 10 samples, cooldown 1 s, signal "ttft" | "total"
   overload: p95 > 1.4× base or errors > 5% → limit × 0.7
-  healthy: p95 < 1.25× base and errors < 1% and rejected > 0 → +2% (+0.25% near ceiling)
+  healthy: p95 < 1.25× base and errors < 1% and rejected > 0 → +2% below 0.9× ceiling
+  (+0.25% near the ceiling or before the first cut)
 - Gateway: deadline 2 s to first token; retry only a 429 before any output, once
 
 ## Conventions
@@ -42,3 +43,5 @@ Two parts, sharing only {candidates, priority} (plus brand and tokens):
   prunes `pool.samples` in place, cuts/grows `pool.limit`, resets `rejected`. All params live in `AimdConfig`.
 - Step 5 budget (caller side, no gateway import): `Conversation(budget, expected_turns, spent, turns)`;
   `candidates(conv, capable, tokens)` → list ([] = hand off); `settle()` adds cost, counts a turn only if status "OK".
+- Step 6 demo: `run(strategy, DemoConfig(rate_scale, seed))` → `Result` (phases, spend, conversation); `main()` prints
+  a report. Strategies no_control / ttft / total; phases skip AIMD's first 3 s and average limit and A's share.

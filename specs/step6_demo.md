@@ -8,8 +8,8 @@
   picks its candidates ([] → hand off, stop); `settle` after each turn.
 - Strategies: `no_control` (huge limits, no AIMD, no budget: conversation always offered all three);
   `total` / `ttft`: AIMD with that signal, start limit = model capacity; base = ttft_base (+ 400 × per_token for "total").
-- Phases by request start: base 0–10, 1) 10–20, 2) 25–35, 3) 40–50. Per phase: B VIP / normal TTFT p95,
-  % on large, large's limit, A's peak tokens on large ÷ real capacity, error rate. Also spend per brand,
+- Phases base 0–10, 1) 10–20, 2) 25–35, 3) 40–50, measured from start + 3 s: B VIP / normal TTFT p95,
+  % on large, mean large limit, mean A tokens on large ÷ real capacity, error rate. Also spend per brand,
   the conversation's model by turn. `DemoConfig(duration, rate_scale, seed, …)`: tests scale rates and capacities.
-Tests: B VIP lower in 2 and 3; "ttft" keeps the limit in 1, "total" cuts it; A holds less of large;
+Tests: B VIP lower in 2 and 3; "ttft" keeps the limit in 1, "total" below "ttft" there; A holds less of large;
 conversation large first, then cheaper, then hand off, within budget; no_control overspends.
