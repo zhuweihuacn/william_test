@@ -40,3 +40,5 @@ Two parts, sharing only {candidates, priority} (plus brand and tokens):
   model, ttft, latency, tokens_used, cost, skipped); `pools[model]` has limit, in_flight, rejected, samples.
 - Step 4 AIMD: `AimdController(pools, base_latency, AimdConfig(), clock)`; sync `tick()` (async `run()` loops it)
   prunes `pool.samples` in place, cuts/grows `pool.limit`, resets `rejected`. All params live in `AimdConfig`.
+- Step 5 budget (caller side, no gateway import): `Conversation(budget, expected_turns, spent, turns)`;
+  `candidates(conv, capable, tokens)` → list ([] = hand off); `settle()` adds cost, counts a turn only if status "OK".
