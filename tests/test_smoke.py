@@ -1,9 +1,5 @@
 import llmgw
 
 
-def test_import() -> None:
+async def test_smoke() -> None:
     assert llmgw.__name__ == "llmgw"
-
-
-async def test_async_smoke() -> None:
-    assert True
