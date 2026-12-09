@@ -38,3 +38,5 @@ Two parts, sharing only {candidates, priority} (plus brand and tokens):
   or raises `CapacityError` (status 429). `cost(model, tokens)` uses PRICE_PER_1K; `llmgw.clock.FakeClock`.
 - Step 3 gateway: `Gateway(providers, clock, limits).chat(...)` → `Decision` (status OK / NO_CAPACITY / TIMEOUT / 429,
   model, ttft, latency, tokens_used, cost, skipped); `pools[model]` has limit, in_flight, rejected, samples.
+- Step 4 AIMD: `AimdController(pools, base_latency, AimdConfig(), clock)`; sync `tick()` (async `run()` loops it)
+  prunes `pool.samples` in place, cuts/grows `pool.limit`, resets `rejected`. All params live in `AimdConfig`.
